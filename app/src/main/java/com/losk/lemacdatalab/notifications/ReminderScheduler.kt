@@ -17,6 +17,9 @@ import java.time.DayOfWeek
 import java.time.ZonedDateTime
 
 object ReminderScheduler {
+    /** Cuenta dueña de los recordatorios. Se conserva aunque la sesión se cierre por inactividad. */
+    const val PREF_DUENO = "reminderOwner"
+
     private fun prefs(context: Context) = context.getSharedPreferences("lemac_preferences", Context.MODE_PRIVATE)
     private fun intent(context: Context) = PendingIntent.getBroadcast(context, 100,
         Intent(context, ReminderReceiver::class.java), PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
@@ -44,7 +47,7 @@ object ReminderScheduler {
 
     fun restaurar(context: Context) {
         context.getSystemService(AlarmManager::class.java).cancel(intent(context))
-        val owner = prefs(context).getString("currentUser", null) ?: return
+        val owner = prefs(context).getString(PREF_DUENO, null) ?: return
         val r = leer(context, owner)
         if (!r.activo) return
         val now = ZonedDateTime.now()
@@ -60,19 +63,25 @@ object ReminderScheduler {
     }
 
     fun notificar(context: Context) {
-        val owner = prefs(context).getString("currentUser", null) ?: return
+        val owner = prefs(context).getString(PREF_DUENO, null) ?: return
         if (!leer(context, owner).activo || !permitido(context)) return
         val manager = context.getSystemService(NotificationManager::class.java)
         manager.createNotificationChannel(NotificationChannel("recordatorios", "Recordatorios", NotificationManager.IMPORTANCE_DEFAULT).apply {
             description = "Avisos discretos de actividades pendientes"
-            lockscreenVisibility = Notification.VISIBILITY_SECRET
+            lockscreenVisibility = Notification.VISIBILITY_PRIVATE
         })
         val open = Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
             .putExtra("ambito", leer(context, owner).ambito?.name)
         val pending = PendingIntent.getActivity(context, 101, open, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+        // Texto SIEMPRE genérico (contraparte 1.3): sin ámbito, valores ni datos personales.
+        val textoGenerico = "Tienes un recordatorio pendiente"
+        // Versión que se ve en la pantalla de bloqueo: igual de genérica.
+        val versionPublica = NotificationCompat.Builder(context, "recordatorios").setSmallIcon(R.drawable.ic_notification)
+            .setContentTitle("Lemac DataLab").setContentText(textoGenerico).build()
         val notification = NotificationCompat.Builder(context, "recordatorios").setSmallIcon(R.drawable.ic_notification)
-            .setContentTitle("Lemac DataLab").setContentText("Tienes una actividad pendiente.")
-            .setVisibility(NotificationCompat.VISIBILITY_SECRET).setContentIntent(pending).setAutoCancel(true).build()
+            .setContentTitle("Lemac DataLab").setContentText(textoGenerico)
+            .setVisibility(NotificationCompat.VISIBILITY_PRIVATE).setPublicVersion(versionPublica)
+            .setContentIntent(pending).setAutoCancel(true).build()
         manager.notify(100, notification)
     }
 }
