@@ -6,13 +6,30 @@ import org.junit.Test
 import java.time.LocalDate
 import java.time.ZoneId
 
+/**
+ * Pruebas de validaciones del formulario y reglas de negocio generales.
+ * Estructura de cada prueba: entrada conocida → ejecución de la función → resultado esperado → assert.
+ */
 class DomainTest {
-    private fun registro(ambito: Ambito = Ambito.ANIMO) = Registro(usuarioId = "a", ambito = ambito,
-        intensidad = 3, categoria = "Prueba", contexto = "Contexto sintético", estrategia = if (ambito == Ambito.ANIMO) "" else "Habilidad", resultado = if (ambito == Ambito.ANIMO) 0 else 3)
+    /** Registro válido de ejemplo para cada ámbito (datos ficticios). */
+    private fun registro(ambito: Ambito = Ambito.ANIMO) = Registro(
+        usuarioId = "a", ambito = ambito,
+        intensidad = 3,
+        elevacion = if (ambito == Ambito.ANIMO) 1 else Escala.SIN_SELECCION,
+        categoria = "Prueba", contexto = "Contexto sintético",
+        estrategia = if (ambito == Ambito.ANIMO) "" else "Habilidad",
+        resultado = when (ambito) {
+            Ambito.ANIMO -> 0
+            Ambito.ADICCIONES -> EstadoObjetivo.CUMPLIDO.valor
+            else -> 3
+        }
+    )
 
     @Test fun todosLosModulosValidanDatos() {
+        // Caso válido: un registro completo de cada ámbito no tiene errores.
         Ambito.entries.forEach { assertNull(Validaciones.registro(registro(it))) }
-        assertNotNull(Validaciones.registro(registro().copy(intensidad = 0)))
+        // Casos inválidos.
+        assertNotNull(Validaciones.registro(registro().copy(intensidad = Escala.SIN_SELECCION)))
         assertNotNull(Validaciones.registro(registro().copy(contexto = " ")))
         assertNotNull(Validaciones.registro(registro(Ambito.DBT).copy(estrategia = "")))
         assertNotNull(Validaciones.registro(registro(Ambito.NEURODESARROLLO).copy(resultado = 0)))
@@ -37,10 +54,17 @@ class DomainTest {
         assertEquals(listOf(b, a), filtrarRegistros(listOf(a, b, fuera, borrado, otro), Ambito.ANIMO, date, date))
     }
 
-    @Test fun progresoCuentaSoloResultadosPropiosAsociados() {
+    @Test fun progresoCuentaSoloObjetivosCumplidosPropios() {
         val objetivo = Objetivo(id = "g", usuarioId = "a", descripcion = "Prueba")
-        val a = registro(Ambito.ADICCIONES).copy(objetivoId = "g", resultado = 1)
-        assertEquals(1, objetivo.progreso(listOf(a, a.copy(eliminado = true), a.copy(objetivoId = "otro"), a.copy(resultado = 2), a.copy(ambito = Ambito.DBT))))
+        val a = registro(Ambito.ADICCIONES).copy(objetivoId = "g", resultado = EstadoObjetivo.CUMPLIDO.valor)
+        val registros = listOf(
+            a,
+            a.copy(eliminado = true),                              // eliminado: no cuenta
+            a.copy(objetivoId = "otro"),                           // otro objetivo
+            a.copy(resultado = EstadoObjetivo.PARCIAL.valor),      // parcial: no suma como cumplido
+            a.copy(ambito = Ambito.DBT)                            // otro ámbito
+        )
+        assertEquals(1, objetivo.progreso(registros))
     }
 
     @Test fun catalogosRespetanElAmbito() {
@@ -50,5 +74,32 @@ class DomainTest {
         val parametro = CatalogoInicial.recursos.first { it.tipo == TipoRecurso.PARAMETRO }
         assertNull(Validaciones.recurso(parametro))
         assertNotNull(Validaciones.recurso(parametro.copy(contenido = "Bien\nBien")))
+    }
+
+    @Test fun catalogoBaseEstaBloqueado() {
+        assertTrue(Validaciones.esCatalogoBase("dbt-atencion"))
+        assertFalse(Validaciones.esCatalogoBase("recurso-nuevo-del-responsable"))
+    }
+
+    @Test fun validacionDevuelveUnMensajePorCampo() {
+        val vacio = Registro(usuarioId = "a", ambito = Ambito.ADICCIONES)
+        val errores = Validaciones.registroCampos(vacio)
+        assertEquals(setOf("intensidad", "categoria", "contexto", "estrategia", "resultado"), errores.keys)
+        assertTrue(Validaciones.registroCampos(registro(Ambito.DBT)).isEmpty())
+        assertEquals(setOf("categoria"), Validaciones.registroCampos(registro().copy(categoria = " ")).keys)
+        assertEquals(setOf("nota"), Validaciones.registroCampos(registro().copy(nota = "x".repeat(1001))).keys)
+        assertEquals(setOf("fecha"), Validaciones.registroCampos(registro().copy(fecha = System.currentTimeMillis() + 3_600_000)).keys)
+    }
+
+    @Test fun opcionOtroDebeEspecificarse() {
+        // Entrada: el usuario elige «Otro (especificar)» y no escribe nada.
+        val sinTexto = registro(Ambito.ADICCIONES).copy(estrategia = Catalogo.valorFinal(Catalogo.OTRO, "  "))
+        assertEquals(setOf("estrategia"), Validaciones.registroCampos(sinTexto).keys)
+        // Entrada: elige «Otro» y escribe «Caminar» → se guarda "Otro: Caminar" y es válido.
+        val conTexto = registro(Ambito.ADICCIONES).copy(estrategia = Catalogo.valorFinal(Catalogo.OTRO, "Caminar"))
+        assertEquals("Otro: Caminar", conTexto.estrategia)
+        assertTrue(Validaciones.registroCampos(conTexto).isEmpty())
+        // Al corregir, el formulario vuelve a separar la opción y el texto.
+        assertEquals(Catalogo.OTRO to "Caminar", Catalogo.separar(conTexto.estrategia))
     }
 }
