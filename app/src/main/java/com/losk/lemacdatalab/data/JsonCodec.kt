@@ -3,18 +3,28 @@ package com.losk.lemacdatalab.data
 import com.losk.lemacdatalab.model.*
 import org.json.JSONObject
 
+/** Conversión entre los modelos de la app y el JSON que intercambia la API de prueba (POST /sync). */
+
 fun Registro.json() = JSONObject().apply {
     put("id", id); put("ambito", ambito.name); put("fecha", fecha)
-    put("intensidad", intensidad); put("categoria", categoria); put("contexto", contexto)
+    put("intensidad", intensidad); put("elevacion", elevacion)
+    put("horasSueno", horasSueno ?: JSONObject.NULL); put("altoRiesgo", altoRiesgo)
+    put("categoria", categoria); put("contexto", contexto)
     put("estrategia", estrategia); put("resultado", resultado); put("nota", nota)
-    put("objetivoId", objetivoId ?: JSONObject.NULL); put("eliminado", eliminado)
+    put("objetivoId", objetivoId ?: JSONObject.NULL)
+    put("modificado", modificado); put("editado", editado); put("eliminado", eliminado)
 }
 
 fun registroDeJson(j: JSONObject, owner: String, revision: Int = 1, pendiente: Boolean = false) = Registro(
     id = j.getString("id"), usuarioId = owner, ambito = Ambito.valueOf(j.getString("ambito")),
-    fecha = j.getLong("fecha"), intensidad = j.getInt("intensidad"), categoria = j.getString("categoria"),
-    contexto = j.getString("contexto"), estrategia = j.optString("estrategia"), resultado = j.optInt("resultado"),
-    nota = j.optString("nota"), objetivoId = if (j.isNull("objetivoId")) null else j.getString("objetivoId"),
+    fecha = j.getLong("fecha"), intensidad = j.getInt("intensidad"),
+    elevacion = j.optInt("elevacion", Escala.SIN_SELECCION),
+    horasSueno = if (j.isNull("horasSueno")) null else j.optInt("horasSueno"),
+    altoRiesgo = j.optBoolean("altoRiesgo"),
+    categoria = j.getString("categoria"), contexto = j.getString("contexto"),
+    estrategia = j.optString("estrategia"), resultado = j.optInt("resultado"), nota = j.optString("nota"),
+    objetivoId = if (j.isNull("objetivoId")) null else j.getString("objetivoId"),
+    modificado = j.optLong("modificado", j.getLong("fecha")), editado = j.optBoolean("editado"),
     revision = revision, pendiente = pendiente, eliminado = j.optBoolean("eliminado")
 )
 
