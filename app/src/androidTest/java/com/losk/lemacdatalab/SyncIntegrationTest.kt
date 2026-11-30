@@ -15,7 +15,8 @@ class SyncIntegrationTest {
         repo.cargar()
         try {
             repo.ingresar("sync_${java.util.UUID.randomUUID().toString().take(8)}", "Password123", true)
-            val record = Registro(usuarioId = repo.state.value.cuenta!!.id, ambito = Ambito.ANIMO, intensidad = 3, categoria = "Neutral", contexto = "Contexto de integración")
+            repo.aceptarConsentimiento()
+            val record = Registro(usuarioId = repo.state.value.cuenta!!.id, ambito = Ambito.ANIMO, intensidad = 3, elevacion = 1, categoria = "Neutral", contexto = "Contexto de integración")
             repo.guardar(record)
             assertTrue(repo.state.value.registros.single().pendiente)
             repo.conectar("http://10.0.2.2:8080", "Password123")

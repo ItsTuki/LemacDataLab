@@ -26,8 +26,8 @@ class ReminderTest {
             ReminderReceiver().onReceive(context, Intent(context, ReminderReceiver::class.java))
             val manager = context.getSystemService(NotificationManager::class.java)
             val notification = manager.activeNotifications.first { it.id == 100 }.notification
-            assertEquals(Notification.VISIBILITY_SECRET, notification.visibility)
-            assertEquals("Tienes una actividad pendiente.", notification.extras.getString(Notification.EXTRA_TEXT))
+            assertEquals(Notification.VISIBILITY_PRIVATE, notification.visibility)
+            assertEquals("Tienes un recordatorio pendiente", notification.extras.getString(Notification.EXTRA_TEXT))
         } finally {
             repo.recordatorio(Recordatorio(activo = false))
             ReminderScheduler.cancelar(context)
