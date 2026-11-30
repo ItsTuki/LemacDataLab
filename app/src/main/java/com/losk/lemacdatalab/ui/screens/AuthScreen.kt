@@ -15,7 +15,7 @@ import androidx.compose.ui.unit.dp
 import com.losk.lemacdatalab.ui.ErrorPanel
 
 @Composable
-fun LoginScreen(busy: Boolean, error: String?, onClearError: () -> Unit, onLogin: (String, String, Boolean) -> Unit) {
+fun LoginScreen(busy: Boolean, error: String?, onClearError: () -> Unit, onLogin: (String, String, Boolean) -> Unit, mensajeSesion: String? = null) {
     var alias by rememberSaveable { mutableStateOf("") }
     var password by rememberSaveable { mutableStateOf("") }
     var registrar by rememberSaveable { mutableStateOf(false) }
@@ -44,6 +44,11 @@ fun LoginScreen(busy: Boolean, error: String?, onClearError: () -> Unit, onLogin
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Checkbox(aceptado, { aceptado = it })
                 Text("Usaré únicamente alias y datos ficticios en este MVP académico.", style = MaterialTheme.typography.bodySmall)
+            }
+        }
+        mensajeSesion?.let { mensaje ->
+            Surface(color = MaterialTheme.colorScheme.secondaryContainer, shape = MaterialTheme.shapes.medium, modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp)) {
+                Text(mensaje, color = MaterialTheme.colorScheme.onSecondaryContainer, modifier = Modifier.padding(12.dp))
             }
         }
         error?.let { ErrorPanel(it) }

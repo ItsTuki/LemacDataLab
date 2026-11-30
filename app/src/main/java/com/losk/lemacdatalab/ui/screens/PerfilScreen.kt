@@ -32,6 +32,7 @@ fun PerfilScreen(state: AppState, busy: Boolean, error: String?, vm: AppViewMode
     var url by rememberSaveable(state.apiUrl) { mutableStateOf(state.apiUrl) }
     var password by rememberSaveable { mutableStateOf("") }
     var logout by remember { mutableStateOf(false) }
+    var verConsentimiento by remember { mutableStateOf(false) }
     var pendingReminder by remember { mutableStateOf<Recordatorio?>(null) }
     val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         if (granted) pendingReminder?.let(vm::recordatorio)
@@ -71,7 +72,7 @@ fun PerfilScreen(state: AppState, busy: Boolean, error: String?, vm: AppViewMode
             Card {
                 Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     Text("Recordatorios discretos", style = MaterialTheme.typography.titleLarge)
-                    Text("El aviso muestra únicamente «Tienes una actividad pendiente». Android puede retrasar la entrega para ahorrar batería.", style = MaterialTheme.typography.bodySmall)
+                    Text("El aviso muestra únicamente «Tienes un recordatorio pendiente», sin ámbito ni datos. Android puede retrasar la entrega para ahorrar batería.", style = MaterialTheme.typography.bodySmall)
                     OutlinedTextField(hora, { hora = it }, label = { Text("Horario (HH:mm)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                     SelectField("Frecuencia", frecuencia, listOf("Diario", "Lunes a viernes", "Semanal")) { frecuencia = it }
                     SelectField("Ámbito del recordatorio", scope?.let { Ambito.valueOf(it).titulo } ?: "General",
@@ -107,11 +108,29 @@ fun PerfilScreen(state: AppState, busy: Boolean, error: String?, vm: AppViewMode
             }
         }
         item {
+            // «Mis datos» (contraparte 2.1): versión del consentimiento aceptada y su fecha.
+            Card {
+                Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("Mis datos", style = MaterialTheme.typography.titleLarge)
+                    Text("Alias de prueba: ${state.cuenta?.alias.orEmpty()}")
+                    val consentimiento = state.consentimiento
+                    if (consentimiento != null) {
+                        Text("Consentimiento aceptado: versión ${consentimiento.version}, el ${fechaTexto(consentimiento.fechaAceptacion)}")
+                    } else {
+                        Text("Consentimiento pendiente de aceptar")
+                    }
+                    OutlinedButton(onClick = { verConsentimiento = true }) { Text("Ver consentimiento") }
+                    Text("Tus registros se guardan cifrados en el dispositivo y la sesión se cierra tras 5 minutos sin uso.", style = MaterialTheme.typography.bodySmall)
+                }
+            }
+        }
+        item {
             Text("Privacidad del MVP", style = MaterialTheme.typography.titleMedium)
-            Text("Usa solo alias y registros sintéticos. Las contraseñas se verifican con hashes; los registros se guardan en el espacio privado de la app. Este MVP no ofrece diagnóstico, tratamiento ni atención de urgencia.", style = MaterialTheme.typography.bodySmall)
+            Text("Usa solo alias y registros sintéticos. Las contraseñas se verifican con hashes; los textos de los registros y el token de la API se cifran con el Android Keystore. Este MVP no ofrece diagnóstico, tratamiento ni atención de urgencia.", style = MaterialTheme.typography.bodySmall)
             OutlinedButton(onClick = { logout = true }, enabled = !busy, modifier = Modifier.fillMaxWidth()) { Text("Cerrar sesión") }
         }
     }
+    if (verConsentimiento) ConsentimientoDialog(onCerrar = { verConsentimiento = false })
     if (logout) AlertDialog(onDismissRequest = { logout = false }, title = { Text("Cerrar sesión") }, text = { Text("Tus registros locales se conservarán. Los recordatorios y la sincronización se detendrán hasta el próximo acceso y la vinculación de la API.") },
         confirmButton = { TextButton(onClick = { logout = false; vm.salir() }) { Text("Cerrar sesión") } }, dismissButton = { TextButton(onClick = { logout = false }) { Text("Cancelar") } })
 }

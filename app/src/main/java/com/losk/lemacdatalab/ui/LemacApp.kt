@@ -1,7 +1,8 @@
 @file:OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class, androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 package com.losk.lemacdatalab.ui
 
-import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedContentTransitionScope
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.*
@@ -15,7 +16,17 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.navigation.NavGraph.Companion.findStartDestination
+import androidx.navigation.NavHostController
+import androidx.navigation.NavType
+import androidx.navigation.compose.NavHost
+import androidx.navigation.compose.composable
+import androidx.navigation.compose.currentBackStackEntryAsState
+import androidx.navigation.compose.rememberNavController
+import androidx.navigation.navArgument
 import com.losk.lemacdatalab.model.*
+import com.losk.lemacdatalab.ui.components.AlertaCriticaDialog
+import com.losk.lemacdatalab.ui.navigation.Rutas
 import com.losk.lemacdatalab.ui.screens.*
 import com.losk.lemacdatalab.viewmodel.AppViewModel
 
@@ -74,60 +85,117 @@ import com.losk.lemacdatalab.viewmodel.AppViewModel
     }
 }
 
+/** Cambia de pestaña de la barra inferior conservando el estado de cada una. */
+private fun NavHostController.irAPestana(ruta: String) = navigate(ruta) {
+    popUpTo(graph.findStartDestination().id) { saveState = true }
+    launchSingleTop = true
+    restoreState = true
+}
+
 @Composable
 fun LemacApp(vm: AppViewModel = viewModel(), reminderScope: String? = null, onReminderHandled: () -> Unit = {}) {
     val state by vm.state.collectAsStateWithLifecycle()
     val busy by vm.busy.collectAsStateWithLifecycle()
     val error by vm.error.collectAsStateWithLifecycle()
+    val alertaCritica by vm.alertaCritica.collectAsStateWithLifecycle()
     if (state.cargando) { Box(Modifier.fillMaxSize(), contentAlignment = androidx.compose.ui.Alignment.Center) { CircularProgressIndicator() }; return }
-    if (state.cuenta == null) { LoginScreen(busy, error, vm::limpiarError, vm::ingresar); return }
+    if (state.cuenta == null) { LoginScreen(busy, error, vm::limpiarError, vm::ingresar, state.mensajeSesion); return }
+    // Sin consentimiento informado aceptado no se puede registrar (contraparte 2.1).
+    if (state.consentimiento == null) { ConsentimientoScreen(busy, error, vm::aceptarConsentimiento, vm::salir); return }
     val account = state.cuenta!!
     key(account.id) {
-        var route by rememberSaveable { mutableStateOf("Inicio") }
-        var formScope by rememberSaveable { mutableStateOf<String?>(null) }
-        var editId by rememberSaveable { mutableStateOf<String?>(null) }
-        var objetivos by rememberSaveable { mutableStateOf(false) }
-        var filtroHistorial by rememberSaveable { mutableStateOf<String?>(null) }
-        LaunchedEffect(reminderScope) {
-            if (reminderScope != null && Ambito.entries.any { it.name == reminderScope }) {
-                formScope = reminderScope; editId = null; onReminderHandled()
-            }
-        }
+        val nav = rememberNavController()
+        val entrada by nav.currentBackStackEntryAsState()
+        val base = Rutas.base(entrada?.destination?.route)
+        val enPestana = base in Rutas.pestanas.map { it.first }
         val snack = remember { SnackbarHostState() }
         var savedMessage by remember { mutableStateOf<String?>(null) }
         LaunchedEffect(savedMessage) { savedMessage?.let { snack.showSnackbar(it); savedMessage = null } }
-        val closeForm = { formScope = null; editId = null; vm.limpiarError() }
-        BackHandler(formScope != null || objetivos || route != "Inicio") {
-            when { formScope != null -> closeForm(); objetivos -> objetivos = false; else -> route = "Inicio" }
+        // Un recordatorio abre directamente el formulario del ámbito configurado.
+        // (se espera a que exista una entrada en la pila: así el NavHost ya tiene su grafo cargado)
+        LaunchedEffect(reminderScope, entrada != null) {
+            val ambito = Ambito.entries.firstOrNull { it.name == reminderScope }
+            if (ambito != null && entrada != null) { nav.navigate(Rutas.registro(ambito)); onReminderHandled() }
         }
+        val titulo = when (base) {
+            Rutas.REGISTRO -> entrada?.arguments?.getString("ambito")?.let { n -> Ambito.entries.firstOrNull { it.name == n } }?.titulo ?: "Registro"
+            Rutas.HOY -> "Registro de hoy"
+            Rutas.OBJETIVOS -> "Mi objetivo de prueba"
+            else -> "Lemac DataLab"
+        }
+        /** Un solo registro por día y ámbito: si hoy ya existe, el formulario lo abre para corregirlo. */
+        fun registroDeHoy(ambito: Ambito) = Reglas.registroDelDia(state.registros, ambito, System.currentTimeMillis())
+
         Scaffold(
             modifier = Modifier.imePadding(),
-            topBar = { TopAppBar(title = { Text(if (formScope != null) Ambito.valueOf(formScope!!).titulo else if (objetivos) "Objetivos de prueba" else "Lemac DataLab") },
-                navigationIcon = { if (formScope != null || objetivos) TextButton(onClick = { closeForm(); objetivos = false }) { Text("Volver") } }) },
+            topBar = { TopAppBar(title = { Text(titulo) },
+                navigationIcon = { if (!enPestana) TextButton(onClick = { vm.limpiarError(); nav.popBackStack() }) { Text("Volver") } }) },
             snackbarHost = { SnackbarHost(snack) },
-            bottomBar = { if (formScope == null && !objetivos) NavigationBar {
-                listOf("Inicio", "Historial", "Recursos", "Perfil").forEachIndexed { index, item ->
-                    NavigationBarItem(route == item, { route = item; vm.limpiarError() }, icon = { NavGlyph(index) }, label = { Text(item) })
+            bottomBar = { if (enPestana) NavigationBar {
+                Rutas.pestanas.forEachIndexed { index, (ruta, texto) ->
+                    NavigationBarItem(base == ruta, { vm.limpiarError(); nav.irAPestana(ruta) }, icon = { NavGlyph(index) }, label = { Text(texto) })
                 }
             } }
         ) { padding ->
-            Box(Modifier.fillMaxSize().padding(padding)) {
-                when {
-                    formScope != null -> {
-                        val existing = state.registros.firstOrNull { it.id == editId && !it.eliminado }
-                        RegistroScreen(Ambito.valueOf(formScope!!), account.id, existing, state, busy, error) { registro ->
-                            vm.guardar(registro) { closeForm(); route = "Historial"; filtroHistorial = registro.ambito.name; savedMessage = "Registro guardado en el dispositivo" }
+            NavHost(nav, startDestination = Rutas.INICIO, modifier = Modifier.fillMaxSize().padding(padding)) {
+                composable(Rutas.INICIO) {
+                    InicioScreen(state,
+                        onRegistroHoy = { vm.limpiarError(); nav.navigate(Rutas.hoy(1)) },
+                        onModule = { vm.limpiarError(); nav.navigate(Rutas.registro(it)) },
+                        onHistory = { nav.navigate(Rutas.historial(it)) { launchSingleTop = true } },
+                        onGoals = { nav.navigate(Rutas.OBJETIVOS) })
+                }
+                composable(Rutas.HISTORIAL_PATRON,
+                    arguments = listOf(navArgument("ambito") { type = NavType.StringType; nullable = true; defaultValue = null })) { e ->
+                    val inicial = e.arguments?.getString("ambito")
+                    var filtro by rememberSaveable(inicial) { mutableStateOf(inicial) }
+                    HistorialScreen(state, filtro?.let(Ambito::valueOf), { filtro = it?.name }, busy, error,
+                        onEdit = { vm.limpiarError(); nav.navigate(Rutas.registro(it.ambito, it.id)) },
+                        onDelete = { vm.eliminar(it) { savedMessage = "Registro eliminado" } })
+                }
+                composable(Rutas.REGISTRO_PATRON,
+                    arguments = listOf(
+                        navArgument("ambito") { type = NavType.StringType },
+                        navArgument("id") { type = NavType.StringType; nullable = true; defaultValue = null }),
+                    // El formulario entra deslizándose desde abajo: comunica que es una acción nueva sobre la pantalla actual.
+                    enterTransition = { slideIntoContainer(AnimatedContentTransitionScope.SlideDirection.Up, tween(300)) },
+                    popExitTransition = { slideOutOfContainer(AnimatedContentTransitionScope.SlideDirection.Down, tween(300)) }) { e ->
+                    val ambito = e.arguments?.getString("ambito")?.let { n -> Ambito.entries.firstOrNull { it.name == n } }
+                    if (ambito == null) { LaunchedEffect(Unit) { nav.popBackStack() }; return@composable }
+                    val id = e.arguments?.getString("id")
+                    val existente = if (id != null) state.registros.firstOrNull { it.id == id && !it.eliminado } else registroDeHoy(ambito)
+                    RegistroScreen(ambito, account.id, existente, state, busy, error) { registro ->
+                        vm.guardar(registro) {
+                            nav.navigate(Rutas.historial(registro.ambito)) { popUpTo(Rutas.INICIO) }
+                            savedMessage = "Registro guardado en el dispositivo"
                         }
                     }
-                    objetivos -> ObjetivosScreen(state, busy, error, vm)
-                    route == "Inicio" -> InicioScreen(state, onModule = { formScope = it.name; editId = null; vm.limpiarError() },
-                        onHistory = { filtroHistorial = null; route = "Historial" }, onGoals = { objetivos = true })
-                    route == "Historial" -> HistorialScreen(state, filtroHistorial?.let(Ambito::valueOf), { filtroHistorial = it?.name }, busy, error,
-                        onEdit = { editId = it.id; formScope = it.ambito.name; vm.limpiarError() }, onDelete = { vm.guardar(it.copy(eliminado = true)) { savedMessage = "Registro eliminado" } })
-                    route == "Recursos" -> RecursosScreen(state, busy, error, vm)
-                    else -> PerfilScreen(state, busy, error, vm, onGoals = { objetivos = true })
                 }
+                // «Registro de hoy»: un formulario por ámbito, en orden; cada uno se guarda como registro separado.
+                composable(Rutas.HOY_PATRON,
+                    arguments = listOf(navArgument("paso") { type = NavType.IntType }),
+                    enterTransition = { slideIntoContainer(AnimatedContentTransitionScope.SlideDirection.Left, tween(300)) }) { e ->
+                    val paso = (e.arguments?.getInt("paso") ?: 1).coerceIn(1, Ambito.entries.size)
+                    val ambito = Ambito.entries[paso - 1]
+                    val siguiente: () -> Unit = {
+                        vm.limpiarError()
+                        if (paso < Ambito.entries.size) {
+                            nav.navigate(Rutas.hoy(paso + 1)) { popUpTo(Rutas.HOY_PATRON) { inclusive = true } }
+                        } else {
+                            nav.navigate(Rutas.INICIO) { popUpTo(Rutas.INICIO) { inclusive = true } }
+                            savedMessage = "Registro de hoy terminado"
+                        }
+                    }
+                    RegistroScreen(ambito, account.id, registroDeHoy(ambito), state, busy, error, pasoHoy = paso, onOmitir = siguiente) { registro ->
+                        vm.guardar(registro) { siguiente() }
+                    }
+                }
+                composable(Rutas.RECURSOS) { RecursosScreen(state, busy, error, vm) }
+                composable(Rutas.PERFIL) { PerfilScreen(state, busy, error, vm, onGoals = { nav.navigate(Rutas.OBJETIVOS) }) }
+                composable(Rutas.OBJETIVOS) { ObjetivosScreen(state, busy, error, vm) }
             }
         }
+        // Aviso de valor crítico: aparece sobre cualquier pantalla y no bloquea el uso de la app.
+        alertaCritica?.let { AlertaCriticaDialog(it, vm::cerrarAlertaCritica) }
     }
 }

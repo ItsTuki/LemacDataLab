@@ -13,10 +13,65 @@ import androidx.compose.ui.unit.dp
 import com.losk.lemacdatalab.data.AppState
 import com.losk.lemacdatalab.model.*
 import com.losk.lemacdatalab.ui.*
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.compose.ui.platform.testTag
 import com.losk.lemacdatalab.viewmodel.AppViewModel
+import com.losk.lemacdatalab.viewmodel.CatalogoUiState
+import com.losk.lemacdatalab.viewmodel.CatalogoViewModel
 
+/** Recursos: catálogo guardado en el dispositivo (Room) o consultado a la API con Retrofit (GET /catalogo). */
 @Composable
 fun RecursosScreen(state: AppState, busy: Boolean, error: String?, vm: AppViewModel) {
+    var desdeApi by rememberSaveable { mutableStateOf(false) }
+    Column(Modifier.fillMaxSize()) {
+        TabRow(selectedTabIndex = if (desdeApi) 1 else 0) {
+            Tab(selected = !desdeApi, onClick = { desdeApi = false }, text = { Text("En el dispositivo") })
+            Tab(selected = desdeApi, onClick = { desdeApi = true }, text = { Text("Desde la API") }, modifier = Modifier.testTag("tabApi"))
+        }
+        if (desdeApi) CatalogoRemoto() else RecursosLocales(state, busy, error, vm)
+    }
+}
+
+/**
+ * Pantalla que responde a los tres estados de la petición GET:
+ * Cargando → indicador de progreso · Datos → lista · Error → mensaje y botón Reintentar.
+ */
+@Composable
+private fun CatalogoRemoto(catalogoVm: CatalogoViewModel = viewModel()) {
+    val estado by catalogoVm.state.collectAsStateWithLifecycle()
+    LaunchedEffect(Unit) { catalogoVm.cargar() }
+    when (val e = estado) {
+        is CatalogoUiState.Cargando -> Box(Modifier.fillMaxSize(), contentAlignment = androidx.compose.ui.Alignment.Center) {
+            Column(horizontalAlignment = androidx.compose.ui.Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                CircularProgressIndicator(Modifier.testTag("cargandoCatalogo"))
+                Text("Consultando GET /catalogo…")
+            }
+        }
+        is CatalogoUiState.Error -> Column(Modifier.fillMaxSize().padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            ErrorPanel(e.mensaje)
+            Button(onClick = catalogoVm::cargar, modifier = Modifier.testTag("reintentarCatalogo")) { Text("Reintentar") }
+        }
+        is CatalogoUiState.Datos -> LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            item {
+                Text("${e.recursos.size} recursos recibidos de la API", style = MaterialTheme.typography.titleSmall)
+                TextButton(onClick = catalogoVm::cargar) { Text("Actualizar") }
+            }
+            items(e.recursos, key = { it.id }) { r ->
+                Card {
+                    Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text("${r.ambito.titulo} · ${r.tipo.titulo}", style = MaterialTheme.typography.labelMedium)
+                        Text(r.titulo, style = MaterialTheme.typography.titleMedium)
+                        Text(r.contenido, style = MaterialTheme.typography.bodySmall)
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun RecursosLocales(state: AppState, busy: Boolean, error: String?, vm: AppViewModel) {
     var filtro by rememberSaveable { mutableStateOf<String?>(null) }
     var editing by rememberSaveable { mutableStateOf(false) }
     var editId by rememberSaveable { mutableStateOf<String?>(null) }
@@ -38,8 +93,12 @@ fun RecursosScreen(state: AppState, busy: Boolean, error: String?, vm: AppViewMo
                     Text(r.titulo, style = MaterialTheme.typography.titleMedium)
                     Text(r.contenido)
                     if (admin) {
-                        Text(if (r.pendiente) "Cambios locales pendientes de publicar en la API" else "Disponible en el catálogo local", style = MaterialTheme.typography.bodySmall)
-                        TextButton(onClick = { editId = r.id; editing = true; vm.limpiarError() }, enabled = !busy) { Text("Editar contenido") }
+                        if (Validaciones.esCatalogoBase(r.id)) {
+                            Text("Catálogo base del dataset: no se edita ni se elimina.", style = MaterialTheme.typography.bodySmall)
+                        } else {
+                            Text(if (r.pendiente) "Cambios locales pendientes de publicar en la API" else "Disponible en el catálogo local", style = MaterialTheme.typography.bodySmall)
+                            TextButton(onClick = { editId = r.id; editing = true; vm.limpiarError() }, enabled = !busy) { Text("Editar contenido") }
+                        }
                     }
                 }
             }

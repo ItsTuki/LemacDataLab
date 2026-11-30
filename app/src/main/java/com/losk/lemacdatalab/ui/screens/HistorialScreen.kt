@@ -1,30 +1,29 @@
 package com.losk.lemacdatalab.ui.screens
 
-import androidx.compose.foundation.Canvas
+import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import com.losk.lemacdatalab.data.AppState
 import com.losk.lemacdatalab.model.*
 import com.losk.lemacdatalab.ui.*
 import java.time.LocalDate
-import java.util.Locale
 
+/** Listado por fecha con filtro por ámbito y rango de fechas (contraparte 5.1). */
 @Composable
 fun HistorialScreen(state: AppState, ambito: Ambito?, onScope: (Ambito?) -> Unit, busy: Boolean, error: String?, onEdit: (Registro) -> Unit, onDelete: (Registro) -> Unit) {
     var desde by rememberSaveable { mutableStateOf("") }
     var hasta by rememberSaveable { mutableStateOf("") }
     var borrar by remember { mutableStateOf<Registro?>(null) }
+    var verVersiones by remember { mutableStateOf<Registro?>(null) }
     fun parse(s: String) = if (s.isBlank()) null else runCatching { LocalDate.parse(s) }.getOrNull()
     val inicio = parse(desde); val fin = parse(hasta)
     val dateError = when {
@@ -44,72 +43,70 @@ fun HistorialScreen(state: AppState, ambito: Ambito?, onScope: (Ambito?) -> Unit
             dateError?.let { ErrorPanel(it) }
             error?.let { ErrorPanel(it) }
         }
-        if (ambito == Ambito.ANIMO && registros.isNotEmpty()) item { EvolucionAnimo(registros) }
         item { Text("${registros.size} registros", style = MaterialTheme.typography.titleSmall) }
         if (registros.isEmpty() && dateError == null) item {
             Text("No hay registros en este periodo. Puedes crear uno desde Inicio o cambiar los filtros.", color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
         items(registros, key = { it.id }) { r ->
-            Card(Modifier.fillMaxWidth()) {
+            val versiones = state.versiones[r.id].orEmpty()
+            Card(Modifier.fillMaxWidth().animateContentSize()) {
                 Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text(r.ambito.titulo, style = MaterialTheme.typography.labelLarge)
-                    Text(r.categoria, style = MaterialTheme.typography.titleMedium)
-                    Text(fechaTexto(r.fecha), style = MaterialTheme.typography.bodySmall)
-                    Text("Intensidad: ${r.intensidad}/5 · ${if (r.pendiente) "Pendiente" else "Sincronizado"}", style = MaterialTheme.typography.bodySmall)
-                    Text(r.contexto)
-                    if (r.estrategia.isNotBlank()) Text("${if (r.ambito == Ambito.DBT) "Habilidad" else "Estrategia / acción"}: ${r.estrategia}")
-                    when(r.ambito) {
-                        Ambito.DBT, Ambito.NEURODESARROLLO -> Text("Utilidad / resultado percibido: ${r.resultado}/5")
-                        Ambito.ADICCIONES -> {
-                            Text("Resultado: ${listOf("Resistí", "Cedí", "En proceso").getOrNull(r.resultado - 1).orEmpty()}")
-                            state.objetivos.find { it.id == r.objetivoId }?.let { Text("Objetivo: ${it.descripcion}") }
-                        }
-                        else -> Unit
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(r.ambito.titulo, style = MaterialTheme.typography.labelLarge, color = colorAmbito(r.ambito))
+                        if (r.editado) Text("· editado", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.tertiary)
                     }
-                    if (r.nota.isNotBlank()) Text(r.nota)
+                    Text(r.categoria, style = MaterialTheme.typography.titleMedium)
+                    Text("${fechaTexto(r.fecha)} · ${if (r.pendiente) "Pendiente de sincronizar" else "Sincronizado"}", style = MaterialTheme.typography.bodySmall)
+                    DetalleRegistro(r, state)
                     Row {
-                        TextButton(onClick = { onEdit(r) }, enabled = !busy) { Text("Editar") }
+                        TextButton(onClick = { onEdit(r) }, enabled = !busy) { Text("Corregir") }
                         TextButton(onClick = { borrar = r }, enabled = !busy) { Text("Eliminar", color = MaterialTheme.colorScheme.error) }
+                        if (versiones.isNotEmpty()) TextButton(onClick = { verVersiones = r }) { Text("Versiones (${versiones.size})") }
                     }
                 }
             }
         }
     }
     borrar?.let { r -> AlertDialog(onDismissRequest = { borrar = null }, title = { Text("Eliminar registro") },
-        text = { Text("Se quitará de tu historial. La eliminación se enviará a la API cuando sincronices.") },
+        text = { Text("El registro dejará de verse y de contar en «Mi evolución». Se conserva internamente para la trazabilidad y se informará como eliminado al sincronizar.") },
         confirmButton = { TextButton(onClick = { onDelete(r); borrar = null }, enabled = !busy, modifier = Modifier.testTag("confirmarEliminar")) { Text("Eliminar") } },
         dismissButton = { TextButton(onClick = { borrar = null }) { Text("Cancelar") } }) }
+    verVersiones?.let { r -> AlertDialog(onDismissRequest = { verVersiones = null }, title = { Text("Versiones anteriores") },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                state.versiones[r.id].orEmpty().forEach { v ->
+                    Column {
+                        Text("Versión del ${fechaTexto(v.fechaVersion)}", style = MaterialTheme.typography.labelLarge)
+                        Text(v.registro.categoria, style = MaterialTheme.typography.bodyMedium)
+                        DetalleRegistro(v.registro, state)
+                    }
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = { verVersiones = null }) { Text("Cerrar") } }) }
 }
 
+/** Valores del registro con número y etiqueta de la escala 0 a 4. */
 @Composable
-fun EvolucionAnimo(registros: List<Registro>) {
-    val puntos = registros.sortedBy { it.fecha }.takeLast(30)
-    val color = MaterialTheme.colorScheme.primary
-    val line = MaterialTheme.colorScheme.outlineVariant
-    val locale = LocalConfiguration.current.locales[0]
-    Card {
-        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text("Evolución de la intensidad", style = MaterialTheme.typography.titleMedium)
-            Text("Promedio del periodo: ${String.format(locale, "%.1f", registros.map { it.intensidad }.average())}/5", style = MaterialTheme.typography.bodySmall)
-            Text("Escala de autorreporte · últimos ${puntos.size} check-ins", style = MaterialTheme.typography.bodySmall)
-            Canvas(Modifier.fillMaxWidth().height(140.dp).semantics {
-                contentDescription = puntos.joinToString("; ") { "${fechaTexto(it.fecha)}, ${it.categoria}, intensidad ${it.intensidad} de 5" }
-            }) {
-                val pad = 8.dp.toPx(); val w = size.width - pad * 2; val h = size.height - pad * 2
-                for (n in 0..4) drawLine(line, Offset(pad, pad + h * n / 4), Offset(pad + w, pad + h * n / 4), 1.dp.toPx())
-                val minDate = puntos.first().fecha; val maxDate = puntos.last().fecha
-                val coords = puntos.map { r ->
-                    val x = if (maxDate == minDate) .5f else ((r.fecha - minDate).toDouble() / (maxDate - minDate)).toFloat()
-                    Offset(pad + x * w, pad + (5 - r.intensidad) / 4f * h)
-                }
-                coords.zipWithNext().forEach { (a, b) -> drawLine(color, a, b, 2.dp.toPx()) }
-                coords.forEach { drawCircle(color, 4.dp.toPx(), it) }
-            }
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                Text(fechaTexto(puntos.first().fecha).take(10), style = MaterialTheme.typography.labelSmall)
-                Text(fechaTexto(puntos.last().fecha).take(10), style = MaterialTheme.typography.labelSmall)
-            }
-            Text("Las categorías de ánimo aparecen en cada registro del historial.", style = MaterialTheme.typography.bodySmall)
+fun DetalleRegistro(r: Registro, state: AppState) {
+    when (r.ambito) {
+        Ambito.ANIMO -> {
+            Text("Depresión: ${Escala.texto(r.intensidad)} · Elevación: ${Escala.texto(r.elevacion)}", style = MaterialTheme.typography.bodySmall)
+            r.horasSueno?.let { Text("Horas de sueño: $it", style = MaterialTheme.typography.bodySmall) }
         }
+        Ambito.ADICCIONES -> Text("Impulso: ${Escala.texto(r.intensidad)}", style = MaterialTheme.typography.bodySmall)
+        Ambito.DBT -> Text("Intensidad emocional: ${Escala.texto(r.intensidad)}", style = MaterialTheme.typography.bodySmall)
+        Ambito.NEURODESARROLLO -> Text("Sobrecarga: ${Escala.texto(r.intensidad)}", style = MaterialTheme.typography.bodySmall)
     }
+    Text(r.contexto)
+    if (r.estrategia.isNotBlank() && r.ambito != Ambito.DBT) Text("Estrategia / acción: ${r.estrategia}")
+    when (r.ambito) {
+        Ambito.DBT, Ambito.NEURODESARROLLO -> Text("Utilidad / resultado percibido: ${r.resultado}/5")
+        Ambito.ADICCIONES -> {
+            Text("Objetivo: ${EstadoObjetivo.desde(r.resultado)?.titulo.orEmpty()}")
+            state.objetivos.find { it.id == r.objetivoId }?.let { Text(it.descripcion, style = MaterialTheme.typography.bodySmall) }
+        }
+        else -> Unit
+    }
+    if (r.nota.isNotBlank()) Text(r.nota)
 }
