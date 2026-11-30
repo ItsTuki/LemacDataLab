@@ -17,3 +17,8 @@ backend/__pycache__/
 backend/*.sqlite3
 backend/*.sqlite3-*
 backend/tmp*/
+
+# Firma de release: NUNCA subir claves ni contraseñas (ver docs/RELEASE.md)
+*.jks
+*.keystore
+keystore.properties
